@@ -46284,7 +46284,9 @@ function makeAtlasMap(stage, options) {
     arm(n);
     if(target){
       // Only the drawing snaps. Keep raw offsets for cancellation and release.
-      transform(plane,zoom,(cx-targetX(n))*zoom,(cy-n.y)*zoom);
+      const grab=panStart.grabbed;
+      transform(plane,zoom,grab?panStart.x-panStart.rx:(cx-targetX(n))*zoom,
+        grab?panStart.y-panStart.ry:(cy-n.y)*zoom);
       panStart.previewed=true;
     }
   }
@@ -46308,6 +46310,36 @@ function makeAtlasMap(stage, options) {
     const point=points.get(panStart.id);
     if(!point)return null;
     const travelX=point.x-panStart.clientX,travelY=point.y-panStart.clientY;
+    // A label can be far from the geometric centre of its button. Accept
+    // the point actually held as well as the pin, but never a passing label.
+    const held=panStart.origin;
+    panStart.grabbed=false;
+    // Panning from the centre or across a different label can still place
+    // a pin precisely on the ring. Keep edge-back and deck gestures distinct.
+    if(!state.fan&&!paused&&!panStart.edge&&Math.hypot(travelX,travelY)>=14){
+      let closest=null,best=15;
+      for(const n of nodes){
+        if(n===center||n.tucked||!n.action||n.mini&&held&&held!==n)continue;
+        const x=(n.x-cx)*zoom,y=(n.y-cy)*zoom;
+        const gap=Math.hypot(x+dx,y+dy);
+        if(gap<best&&Math.hypot(x+panStart.x,y+panStart.y)>=gap+10){
+          best=gap;closest=n;
+        }
+      }
+      if(closest)return closest;
+    }
+    const distance=Math.hypot(panStart.rx+travelX,panStart.ry+travelY);
+    const startDistance=Math.hypot(panStart.rx,panStart.ry);
+    const grab=panStart.onTarget&&!paused&&!panStart.edge&&
+      Math.hypot(travelX,travelY)>=14&&distance<=(armed===held?32:23)&&
+      distance<startDistance*.6&&startDistance-distance>=10;
+    // Bringing a displaced deck back to its resting position is a pan,
+    // even if the finger happens to land in the middle.
+    const returningDeck=state.fan&&Math.abs(travelY)<10&&(travelX>0)!==state.fanReverse;
+    if(grab&&(!state.fan||panStart.pin||!returningDeck&&Math.abs(dx)<panLimit(width)*.8)){
+      panStart.grabbed=true;
+      return held;
+    }
     if(!panStart.pin&&Math.abs(travelX)>Math.abs(travelY)){
       const right=travelX>0;
       const towardParent=state.fan?
@@ -46326,7 +46358,7 @@ function makeAtlasMap(stage, options) {
     // however, require a settled map with visible, live targets.
     if(paused)return null;
     const vx=dx-panStart.x,vy=dy-panStart.y,origin=panStart.origin;
-    const minTravel=origin&&origin!==center?18:clamp(Math.min(width,height)*.125,26,60);
+    const minTravel=origin&&origin!==center?14:clamp(Math.min(width,height)*.125,26,60);
     if(Math.hypot(vx,vy)<minTravel)return null;
     let chosen=null,best=Infinity;
     for(const n of nodes){
@@ -46373,7 +46405,8 @@ function makeAtlasMap(stage, options) {
     points.set(e.pointerId,{x:e.clientX,y:e.clientY});
     gesture=fingers();
     const origin=forEvent(e);
-    panStart=points.size===1?{...pose(),origin,plane,
+    panStart=points.size===1?{...pose(),origin,plane,rx:gesture.x-cx,ry:gesture.y-cy,
+      onTarget:origin&&origin!==center&&!origin.tucked&&!e.target.closest(".hit-area"),
       id:e.pointerId,clientX:e.clientX,clientY:e.clientY,
       back:!!state.fan||view!=="links"||hasPrevious(),
       pin:origin?.endpoint&&!!strip?.stack&&!!e.target.closest(".fan-card>i"),
