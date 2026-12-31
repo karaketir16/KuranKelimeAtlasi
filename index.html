@@ -184,14 +184,14 @@ p,h1,h2,h3,dl,dd,ol{margin:0}
 .variant-map .variant .pin{position:absolute;width:6px;height:6px;left:4px;pointer-events:none;visibility:hidden}
 .variant-map .variant em{color:#ffcb67;font-style:normal}
 .variant-side{position:absolute;transform:translate(-50%,-50%);font:700 10px var(--body);letter-spacing:.1em;color:#c6dcd7;text-transform:uppercase;white-space:nowrap}
-button.variant-side{pointer-events:auto;padding:2px 10px;color:#ffd692;background:#123038;border-radius:8px}
+span.variant-side{text-align:center;font-size:12px}
+.variant-side small{display:block;text-transform:none;letter-spacing:0;font:500 12px/1.5 var(--body);color:#ffda92}
+button.variant-side{pointer-events:auto;justify-content:center;gap:5px;height:38px;color:#ffe1a3;background:#224742;border:1px solid #c59f60;border-radius:10px;text-transform:none;letter-spacing:0;font-size:14px}
+button.variant-side b,button.variant-side span{font-size:17px}
+button.variant-side span{position:absolute;right:12px}
+button.variant-side:is(:hover,:focus-visible,:active){background:#365952}
 .variant-map .variant:is(:hover,:focus-visible,.armed,:active){background:#28524c;border-color:#ffda94;box-shadow:0 0 12px #ffd8902b}
 .variant-map .variant.dim{opacity:.5}
-#stage .variant-map .cartouche.variant-top{min-height:0;border-radius:14px 7px}
-#stage .variant-map .cartouche.variant-top .core{padding:0 6px;gap:0}
-#stage .variant-map .cartouche.variant-top .node-label{font-size:20px;line-height:1.35;white-space:nowrap}
-#stage .variant-map .cartouche.variant-top .node-sub{font-size:10px}
-#stage .variant-map .cartouche.variant-top .node-label{max-width:100%;flex:none}
 .compact .variant-map .v-single small{font-size:10px}
 .hit-numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(36px,1fr));gap:6px}
 .hit-numbers button{min-height:42px;border-radius:10px;background:var(--paper);border:1px solid var(--line);color:var(--green);font-weight:700}
@@ -45381,39 +45381,43 @@ function makeAtlasMap(stage, options) {
   }
   function drawCards(p,cards,sides){
     const both=cards.some(c=>c.step<0)&&cards.some(c=>c.step>0);
-    const top=both&&width<850,head=top?Math.min(65,sh*.29):0;
-    const margin=top?10:16,area=sh-head-(top?16:0);
-    const wide=Math.min(258,width*(top?.46:both?.29:.49));
+    // Lay out both branches in map coordinates. Zoom the whole plane, including hit targets.
+    const span=both?Math.max(540,width):width;
+    const fit=both?Math.min(1,width/span):1;
+    const area=sh/fit,wide=Math.min(258,span*(both?.33:.49));
     const left=cards[0].step<0;
     center.x=both?cx:width*(left?.225:.775);
-    center.y=top?cy-sh/2+head/2:cy;
-    center.cardRoot={width:top?width*.82:Math.min(width*(both?.30:.36),340),top,head,labels:[]};
+    center.y=cy;
+    center.cardRoot={width:Math.min(span*(both?.24:.36),340),fit,labels:[]};
     center.action={type:"card-list"};
     center.title="Tüm eşleşmeleri gör";
     for(const before of [true,false]){
       const all=cards.filter(c=>(c.step<0)===before);
       if(!all.length)continue;
-      const x=before?width-margin-wide/2:margin+wide/2;
+      const x=cx+(before?1:-1)*(span/2-(both?10:16)-wide/2);
       const visible=[];
       let used=0;
       for(const card of all){
         const count=card.forms.length;
         const rows=count>3?2:count;
-        const height=rows*(small?40:46)+(count>3?29:0)+6;
-        const budget=(area-6)*(!both&&all.length<=3?1.32:1.16);
+        const height=both&&all.length>5&&count>1?156:rows*(both?50:small?40:46)+(count>3?29:0)+6;
+        const budget=(area-(!both&&all.length<=3?6:86))*(!both&&all.length<=3?1.32:1.16);
         if(used+height>budget&&visible.length)break;
         visible.push({card,height,rows});
         used+=height+8;
-        if(visible.length===5)break;
+        if(visible.length===5||all.length>5)break;
       }
-      const scale=Math.min(1,(area-6)/(used-8));
-      let y=cy+head/2-(used-8)*scale/2+(top?10:2);
-      center.cardRoot.labels.push({x,y:y-10,before,hidden:all.length-visible.length});
+      const hidden=all.length-visible.length,featured=hidden&&visible.length===1;
+      const scale=Math.min(1,Math.max(92,area-(hidden?88:24))/(used-8));
+      let y=cy-(used-8)*scale/2;
+      const rank=!featured?"":all[0].hits.length===all[1].hits.length?"En sık görülenlerden":"En sık görülen grup";
+      center.cardRoot.labels.push({x,y,before,hidden,rank,bottom:y+(used-8)*scale,wide});
       for(const {card,height,rows} of visible){
         const {step,forms,hits}=card,more=forms.length>3;
         const total=forms.length>1?Math.max(42,wide*.29):0;
         const h=height*scale,cell=(h-6-(more?29*scale:0))/rows;
-        const start=x-wide/2,mid=y+h/2;
+        const start=x-wide/2,mid=y+h/2,mirror=both&&!before;
+        const formX=x+(mirror?-1:1)*total/2;
         const add=(a,b,w,size,part,f,label,count,action,group)=>{
           const t=(f||card).hits[0],other=K.nearby(t,step);
           const item=node(.5,.5,"pattern",label,count,action,
@@ -45426,9 +45430,9 @@ function makeAtlasMap(stage, options) {
         };
         const aggregate={type:"variants",card,p};
         if(total){
-          const item=add(start+total/2,mid,total,h,"total",null,K.number(hits.length),
+          const item=add(mirror?start+wide-total/2:start+total/2,mid,total,h,"total",null,K.number(hits.length),
             card.verses===hits.length?"ayet":"kullanım",aggregate);
-          item.cardPart.frame=wide;
+          item.cardPart.frame=wide;item.cardPart.start=start;
         }
         forms.slice(0,rows).forEach((f,i)=>{
           const original=sides.find(g=>g.step===step&&g.anchor.form===K.nearby(f.hits[0],step).form);
@@ -45436,12 +45440,12 @@ function makeAtlasMap(stage, options) {
           const first=f.hits[0];
           const action=exact?{type:"fan",group:exact}:f.hits.length!==1?{...aggregate,form:i}:
             first===data.w?{type:"parallel",w:first,other:K.nearby(first,step),p}:{type:"card-word",card,w:first,p};
-          const item=add(start+total+(wide-total)/2,y+3+cell*(i+.5),wide-total-5,cell-2,
+          const item=add(formX,y+3+cell*(i+.5),wide-total-5,cell-2,
             total?"form":"single",f,f.text,!total&&hits.length===1?hits[0].v.title:K.number(f.hits.length),action,exact);
           item.title=f.text+" · "+(before?"Öncesi":"Sonrası")+" · "+(f.hits.length===1?first.v.title:countWords(f.hits.length));
           if(/^[وف]َ/.test(f.text)&&forms.some(x=>x.text===f.text.slice(2)))item.prefix=true;
         });
-        if(more)add(start+total+(wide-total)/2,y+h-14*scale-2,wide-total-6,26*scale,
+        if(more)add(formX,y+h-14*scale-2,wide-total-6,26*scale,
           "more",null,"+"+(forms.length-2)+" biçim","",aggregate);
         y+=h+8*scale;
       }
@@ -45758,7 +45762,7 @@ function makeAtlasMap(stage, options) {
     if(n.cardPart){
       const {part,w,size,frame}=n.cardPart;
       const group=n.group?`data-group="${n.group.key}"`:"";
-      const box=frame?`<i class="variant-frame" style="left:${n.x-w/2}px;top:${n.y-size/2}px;width:${frame}px;height:${size}px"></i>`:"";
+      const box=frame?`<i class="variant-frame" style="left:${n.cardPart.start}px;top:${n.y-size/2}px;width:${frame}px;height:${size}px"></i>`:"";
       const text=n.prefix?`<em>${esc(n.label.slice(0,2))}</em>${esc(n.label.slice(2))}`:esc(n.label);
       return box+`<button type="button" class="variant branch-point v-${part}" data-node="${n.id}" ${group}
         style="left:${n.x}px;top:${n.y}px;width:${w}px;height:${size}px" aria-label="${esc(n.title)}">
@@ -45847,10 +45851,11 @@ function makeAtlasMap(stage, options) {
       const r=center.cardRoot,hub=layer.querySelector(".cartouche");
       layer.classList.add("variant-map");
       hub.style.width=r.width+"px";
-      if(r.top){hub.classList.add("variant-top");hub.style.height=(r.head-6)+"px";}
-      for(const {x,y,before,hidden} of r.labels){
-        const tag=hidden?'button data-act="variant-side" data-n="'+(before?-1:1)+'"':'span';
-        layer.insertAdjacentHTML("beforeend",`<${tag} class="variant-side" style="left:${x}px;top:${y}px">${before?"Öncesi":"Sonrası"}${hidden?" · +"+hidden+" ›":""}</${hidden?"button":"span"}>`);
+      for(const {x,y,before,hidden,rank,bottom,wide} of r.labels){
+        const side=before?"Öncesi":"Sonrası";
+        layer.insertAdjacentHTML("beforeend",`<span class="variant-side" style="left:${x}px;top:${y-(rank?23:12)}px">${side}${rank?"<small>"+rank+"</small>":""}</span>`);
+        if(hidden)layer.insertAdjacentHTML("beforeend",`<button class="variant-side" data-act="variant-side" data-n="${before?-1:1}"
+          style="left:${x}px;top:${bottom+23}px;width:${wide}px" aria-label="${side} · Tüm grupları aç"><b>+${hidden}</b> grup <span>›</span></button>`);
       }
     }
     if(view==="pattern" && !state.fan && state.p && !state.p.slot && nodes.some(n=>n.hits)&&!center.cardRoot){
@@ -46119,7 +46124,9 @@ function makeAtlasMap(stage, options) {
     const previous=stableRoute?null:from||nodes.find(n=>n.w===next.w&&n!==center);
     state=next;view=state.view;data=view==="nahiv"?{w:state.w}:state.data;
     serial++;
+    const oldFit=center?.cardRoot?.fit;
     plane=layers();
+    if(!poseFits&&(center.cardRoot||oldFit))nominal=center.cardRoot?.fit||1;
     if(!cell||immediate||motion.matches||stableRoute){
       cell?.remove();dx=goalX;dy=goalY;zoom=nominal;paint();return;
     }
@@ -46528,8 +46535,8 @@ function makeAtlasMap(stage, options) {
     act(n.parent&&e.target.closest(".hit-area")?{type:"evidence",item:n}:n.action,e.detail===0&&!tapCheck?.retried?{...n,keyboard:true}:n);
   });
   function fit(){
-    nominal=1;if(paused){resumeFlight();return;}
-    stop();hideTip();transition(1,0,0,null,380);
+    nominal=center?.cardRoot?.fit||1;if(paused){resumeFlight();return;}
+    stop();hideTip();transition(nominal,0,0,null,380);
   }
   function button(name){
     if(name==="fit")return fit();
@@ -46580,7 +46587,7 @@ function makeAtlasMap(stage, options) {
   new ResizeObserver(()=>{
     if(!stage.clientWidth||!stage.clientHeight||stage.clientWidth===width&&stage.clientHeight===height)return;
     stop();hideTip();measure();
-    if(state){plane?.remove();plane=layers();dx=dy=0;zoom=nominal=1;paint();}
+    if(state){plane?.remove();plane=layers();dx=dy=0;zoom=nominal=center.cardRoot?.fit||1;paint();}
   }).observe(stage);
   function lightWord(id){
     hideTip();
@@ -48370,7 +48377,7 @@ function createPairExplorer(actionsForApp){
       return `<button class="line-link" data-act="variant-card" data-n="${i}">
         ${ar(c.forms[0].text)}<span>${c.forms.length} biçim · ${c.hits.length} kullanım</span>${arr()}</button>`;
     });
-    modal("pattern-hits",direction<0?"Öncesi":"Sonrası",`<div class="pattern-main">${ar(state.p.phrase)}</div>`+rows.join(""));
+    modal("pattern-hits",(direction<0?"Öncesi":"Sonrası")+" · Tüm gruplar ("+cards.filter(c=>Math.sign(c.step)===direction).length+")",`<div class="pattern-main">${ar(state.p.phrase)}</div>`+rows.join(""));
   }
   function previewVerse(button,t,expand=false){
     const entry=button.closest(".pattern-entry"),host=entry.closest("dialog")||pane;
