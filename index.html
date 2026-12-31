@@ -223,6 +223,15 @@ button.variant-side{pointer-events:auto;padding:2px 10px;color:#ffd692;backgroun
  min-height:35px;padding:5px 12px;color:#153538;background:#ffdc99;border-radius:10px;
  box-shadow:0 3px 18px #061e26aa;font-size:12px;font-weight:750;pointer-events:none}
 .return-note:not([hidden])~#legend{visibility:hidden}
+.return-note.forward{background:#b0f1d5;color:#103e35;max-width:calc(100% - 90px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
+.map-aim{position:absolute;left:50%;top:var(--origin);width:72px;height:72px;transform:translate(-50%,-50%);
+ border:1.5px dashed #b6e7d9b3;border-radius:50%;pointer-events:none;z-index:1}
+.map-aim.locked{border:2px solid #8ae7be;box-shadow:0 0 21px #65eabe58,inset 0 0 14px #65eabe26;z-index:0}
+#stage.aiming .armed{--ink:#9ff1ca!important}
+#stage.aiming .armed .pin,#stage.aiming .fan-card.armed>i{background:#bfffe1;box-shadow:0 0 0 4px #15483d,0 0 0 5px #80efc5,0 0 22px #83ffc7}
+#stage.aiming :is(.fan-card,.variant).armed{outline:2px solid #88edbf;background:#19463f}
+#stage.aiming .spoke.armed{fill:#acf9cb;stroke:#67d8b2}
+.fan-card>i:after{content:"";position:absolute;inset:-9px}
 .plane:not(.fan) .point.main.armed{filter:drop-shadow(0 0 12px #ffdc9999)}
 #stage.compact~.return-note{left:10px;bottom:9px;min-height:29px;gap:4px;padding:4px 8px;font-size:11px}
 .resume{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);min-height:36px;padding:7px 14px;white-space:nowrap;font-size:12px;font-weight:750;color:#163631;background:#f9d993;border-radius:20px;z-index:6}
@@ -46250,21 +46259,48 @@ function makeAtlasMap(stage, options) {
   returnNote.className="return-note";
   returnNote.hidden=true;
   legend.before(returnNote);
+  const aim=document.createElement("div");
+  aim.className="map-aim";
+  aim.hidden=true;
+  aim.setAttribute("aria-hidden","true");
+  stage.append(aim);
+  function targetX(n){
+    // The connector is an explicit drag handle even on a scrollable deck.
+    return n.x+(panStart?.pin&&n===panStart.origin?(strip?.stack||!state.fanReverse?-1:1)*n.box/2:0);
+  }
+  function destinationName(n){
+    const a=n.action;
+    if(n.mini)return n.title;
+    if(a.type==="family")return "Kök ailesi";
+    if(a.type==="pattern")return "Kalıp · "+a.p.count+" ayet";
+    if(a.type==="variants")return a.form==null?a.card.hits.length+" kullanım":n.label;
+    if(a.type==="branch"||a.type==="fan")return n.label+" · "+n.sub;
+    return n.w?.v.title||n.title;
+  }
+  function aimAt(n){
+    const target=n&&n!==center;
+    aim.hidden=!panStart||n===center||paused||points.size!==1;
+    aim.classList.toggle("locked",!!target);
+    arm(n);
+    if(target){
+      // Only the drawing snaps. Keep raw offsets for cancellation and release.
+      transform(plane,zoom,(cx-targetX(n))*zoom,(cy-n.y)*zoom);
+      panStart.previewed=true;
+    }
+  }
   function arm(n){
     if(n===armed)return;
     if(armed)plane.querySelector(".armed")?.classList.remove("armed");
     if(armed?.mini)tip.hidden=true;
     armed=n;
-    returnNote.hidden=n!==center;
+    returnNote.hidden=!n;
+    returnNote.classList.toggle("forward",!!n&&n!==center);
+    stage.classList.toggle("aiming",!!n&&n!==center);
     if(n===center){
       const label=state.fan?(state.fan.back||"Kalıba"):hasPrevious()?"Geri":"Bağlara";
       returnNote.innerHTML=icon("arrow-left",16)+esc(label)+" dönmek için bırak";
     }
-    if(n?.mini){
-      tip.textContent=n.title;tip.hidden=false;
-      tip.style.left=(cx-tip.offsetWidth/2)+"px";
-      tip.style.top=Math.max(4,cy-tip.offsetHeight-30)+"px";
-    }
+    if(n&&n!==center)returnNote.textContent=destinationName(n)+" için bırak";
     if(n)plane.querySelector((n.mini?"circle":"button")+'[data-node="'+n.id+'"]')?.classList.add("armed");
   }
   function panTarget(){
@@ -46272,7 +46308,7 @@ function makeAtlasMap(stage, options) {
     const point=points.get(panStart.id);
     if(!point)return null;
     const travelX=point.x-panStart.clientX,travelY=point.y-panStart.clientY;
-    if(Math.abs(travelX)>Math.abs(travelY)){
+    if(!panStart.pin&&Math.abs(travelX)>Math.abs(travelY)){
       const right=travelX>0;
       const towardParent=state.fan?
         (zoom<=1.15||panStart.origin===center)&&right!==state.fanReverse:
@@ -46290,26 +46326,23 @@ function makeAtlasMap(stage, options) {
     // however, require a settled map with visible, live targets.
     if(paused)return null;
     const vx=dx-panStart.x,vy=dy-panStart.y,origin=panStart.origin;
-    const minTravel=Math.max(26,Math.min(width,height)*.125);
+    const minTravel=origin&&origin!==center?18:clamp(Math.min(width,height)*.125,26,60);
     if(Math.hypot(vx,vy)<minTravel)return null;
     let chosen=null,best=Infinity;
     for(const n of nodes){
-      if(!n.key&&!n.endpoint||n.tucked)continue;
+      if(n===center||!n.action||n.tucked)continue;
       if(origin&&origin!==center&&origin!==n)continue;
       if(n.endpoint&&origin===center)continue;
-      const x=(n.x-cx)*zoom+dx,y=(n.y-cy)*zoom+dy;
-      const offAxis=Math.abs(n.x-cx)>sw*.2;
-      const tx=width*(n.mini?.13:n.endpoint?.16:.208),ty=sh*(n.mini||n.endpoint?.22:view==="pattern"?.41:.29);
-      if(Math.abs(x)>tx||Math.abs(y)>ty)continue;
-      const score=Math.hypot(x/tx,y/ty);
-      const prior=Math.hypot((x-vx)/tx,(y-vy)/ty);
+      const x=(targetX(n)-cx)*zoom+dx,y=(n.y-cy)*zoom+dy;
+      const score=Math.hypot(x,y),prior=Math.hypot(x-vx,y-vy);
+      if(score>(armed===n?44:36))continue;
       // On a small screen a short diagonal pan can enter a pin's hit box.
-      // Require the pin to have covered at least half its original gap.
-      if(score>prior/2||prior-score<.37||offAxis&&Math.abs(vx)<width*.1)continue;
+      // Require meaningful progress toward the centre, even for nearby pins.
+      if(score>prior*.65||prior-score<12)continue;
       // Centering a single occurrence just below a count must not open
       // the count. An intentional drag on that count still wins close ties.
       if(panStart.origin!==n&&nodes.some(other=>other!==n&&
-        Math.hypot(((other.x-cx)*zoom+dx)/tx,((other.y-cy)*zoom+dy)/ty)+.12<score))continue;
+        !other.tucked&&Math.hypot((other.x-cx)*zoom+dx,(other.y-cy)*zoom+dy)+4<score))continue;
       if(score<best){chosen=n;best=score;}
     }
     return chosen;
@@ -46343,17 +46376,18 @@ function makeAtlasMap(stage, options) {
     panStart=points.size===1?{...pose(),origin,plane,
       id:e.pointerId,clientX:e.clientX,clientY:e.clientY,
       back:!!state.fan||view!=="links"||hasPrevious(),
+      pin:origin?.endpoint&&!!strip?.stack&&!!e.target.closest(".fan-card>i"),
       edge:gesture.x<=clamp(width*.08,28,44),
-      handle:origin===center&&Math.abs(gesture.x-cx-dx-(center.x-cx)*zoom)<clamp(width*.12,35,78)}:null;
-    if(origin?.preview&&points.size===1)arm(origin);
-    if(points.size>=2){dragged=true;arm(null);dropDeck();}
+      handle:origin===center&&Math.abs(gesture.x-cx-dx-(center.x-cx)*zoom)<clamp(width*.12,35,78)||
+        !!center.cardRoot?.top&&Math.hypot(gesture.x-cx,gesture.y-cy)<16}:null;
+    if(points.size>=2){dragged=true;aim.hidden=true;arm(null);paint();dropDeck();}
   });
   stage.addEventListener("pointermove",e=>{
     if(!points.has(e.pointerId)||!gesture)return;
     points.set(e.pointerId,{x:e.clientX,y:e.clientY});
     const m=fingers(),g=gesture;
     if(!dragged&&Math.hypot(m.x-g.x,m.y-g.y)<5)return;
-    if(!dragged&&strip&&!frame&&!paused&&points.size===1&&zoom<=1.15&&Math.abs(m.y-g.y)>Math.abs(m.x-g.x)*1.5){
+    if(!dragged&&strip&&!panStart?.pin&&!frame&&!paused&&points.size===1&&zoom<=1.15&&Math.abs(m.y-g.y)>Math.abs(m.x-g.x)*1.5){
       deckDrag={strip,pos:strip.pos,origin:Math.round(strip.pos),y:m.y,trail:[]};
     }
     dragged=true;stage.classList.add("grabbing");
@@ -46366,7 +46400,7 @@ function makeAtlasMap(stage, options) {
     dx=m.x-cx-(g.x-cx-g.ox)*zoom/g.scale;
     dy=m.y-cy-(g.y-cy-g.oy)*zoom/g.scale;
     constrain();paint();
-    arm(panTarget());
+    aimAt(panTarget());
   });
   function followFinger(y,time){
     const d=deckDrag,pos=d.pos-(y-d.y)/(strip.gap*zoom),end=clamp(pos,0,strip.max);
@@ -46406,7 +46440,7 @@ function makeAtlasMap(stage, options) {
       const end=panTarget();
       if(end===center||end===armed)intent=end;
     }
-    arm(null);panStart=null;
+    aim.hidden=true;arm(null);panStart=null;
     points.delete(e.pointerId);
     if(dragged){
       blockClick=now()+100;
@@ -46417,13 +46451,18 @@ function makeAtlasMap(stage, options) {
     if(start?.plane===plane&&dragged&&e.type==="pointercancel"&&!paused){
       nominal=start.scale;
       transition(nominal,start.x,start.y,null,170);
-    }else if(intent&&nodes.includes(intent)){
+    }else if(!intent&&start?.previewed)paint();
+    else if(intent&&nodes.includes(intent)){
       if(intent===center)act({type:"map-back"});
-      else act(intent.action,{...intent,recenter:true,pose:start});
+      else{
+        const a=intent.action;
+        if(a.type==="variants"){dx=start.x;dy=start.y;paint();}
+        act(a.type==="parallel"?{...a,type:"pattern-target"}:a,{...intent,recenter:true,pose:start});
+      }
     }
   }
   window.addEventListener("pointerup",up);window.addEventListener("pointercancel",up);
-  window.addEventListener("blur",()=>{points.clear();gesture=null;panStart=null;dropDeck();arm(null);forgetTap();stage.classList.remove("grabbing");hideTip();});
+  window.addEventListener("blur",()=>{points.clear();gesture=null;panStart=null;dropDeck();aim.hidden=true;arm(null);forgetTap();stage.classList.remove("grabbing");hideTip();});
   stage.addEventListener("wheel",e=>{
     if(e.ctrlKey&&e.deltaMode!==0)return;
     e.preventDefault();
@@ -48161,6 +48200,10 @@ function createPairExplorer(actionsForApp){
     if(a.type==="evidence")return showEvidence(a.item);
     if(a.type==="variants")return showVariants(a.card,a.form);
     if(a.type==="card-list")return showPatternHits();
+    if(a.type==="pattern-target"){
+      expose();
+      return go(a.other||a.w,{highlight:range(a.w.i-a.p.l,a.w.i+a.p.r)},from);
+    }
     if(a.type==="card-word"){
       const {start,end,focus}=K.groupReading(a.card,a.w);
       expose();return go(focus,{highlight:range(start,end)},from);
