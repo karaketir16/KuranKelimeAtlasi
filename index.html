@@ -377,6 +377,15 @@ summary{cursor:pointer}
 .line-link>.ico:last-child{margin-left:auto}
 .line-link>span{margin-left:auto;color:var(--mute);font-size:12px}
 .line-link>span+.ico:last-child{margin-left:0}
+.group-preview{gap:8px;padding-block:4px}
+.group-preview .ar{font-size:21px;line-height:1.7;text-align:right;white-space:normal;overflow-wrap:anywhere}
+.group-context{opacity:.4}
+.group-preview>span{white-space:nowrap;flex:none;text-align:right}
+.group-preview i{font-style:normal}
+@media(max-width:370px){
+ .group-preview i{display:block;height:0;overflow:hidden}
+ .group-preview>span{line-height:1.45}
+}
 .source-end{margin-top:23px;flex-wrap:wrap;font-size:11px;color:#60746e}
 .source-end a{margin-left:5px;color:inherit}
 .note,.blank,.search-tip,.evidence,.empty{font:550 12.5px/1.75 var(--body);color:var(--mute)}
@@ -48374,8 +48383,14 @@ function createPairExplorer(actionsForApp){
     const cards=K.patternCards(state.p);
     const rows=cards.map((c,i)=>{
       if(Math.sign(c.step)!==direction)return "";
-      return `<button class="line-link" data-act="variant-card" data-n="${i}">
-        ${ar(c.forms[0].text)}<span>${c.forms.length} biçim · ${c.hits.length} kullanım</span>${arr()}</button>`;
+      const form=c.forms[0],before=direction<0;
+      const words=K.part(form.hits[0],c.p.l,c.p.r).map(w=>w.text);
+      const context=words.length<=2?words.join(" "):before?words[0]+" …":"… "+words.at(-1);
+      const muted=`<span class="group-context">${esc(context)}</span>`;
+      const word=esc(form.text);
+      return `<button class="line-link group-preview" data-act="variant-card" data-n="${i}">
+        <bdi class="ar" lang="ar" dir="rtl">${before?word+" "+muted:muted+" "+word}</bdi>
+        <span>${c.forms.length} biçim <i>·</i> ${c.hits.length} kullanım</span>${arr()}</button>`;
     });
     modal("pattern-hits",(direction<0?"Öncesi":"Sonrası")+" · Tüm gruplar ("+cards.filter(c=>Math.sign(c.step)===direction).length+")",`<div class="pattern-main">${ar(state.p.phrase)}</div>`+rows.join(""));
   }
