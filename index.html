@@ -45312,6 +45312,14 @@ function makeAtlasMap(stage, options) {
 
   function orbit(list,theme,describe) {
     const limit=small?(sh<218?4:6):dense?8:10;
+    if(describe&&list.length>limit&&view!=="pattern"){
+      const rows=Math.min(limit/2,Math.max(2,Math.floor(sh/(small?75:91))));
+      const max=Math.ceil(list.length/2)-rows,pos=clamp(Math.floor((state.ring||0)/2),0,max);
+      ring={start:pos*2,end:Math.min(list.length,pos*2+rows*2),count:list.length,limit:rows*2};
+      strip={orbit:true,list,describe,theme,rows,max,pos,goal:pos,gap:Math.min(rows===2?sh*.60:Infinity,(sh-(small?68:94))/(rows-1))};
+      orbitRows(strip);
+      return;
+    }
     if(describe&&list.length>limit){
       const start=Math.floor(Math.min(state.ring||0,list.length-1)/limit)*limit;
       ring={start,end:Math.min(start+limit,list.length),count:list.length,limit};
@@ -45330,6 +45338,50 @@ function makeAtlasMap(stage, options) {
       const item=describe?describe(list[i]):list[i],t=item.w;
       node(x,y,theme,item.label||t.text,item.sub,item.action,item.title,{w:t,parent:center,bend:.115,selected:item.selected,group:item.group,peer:item.peer});
     }
+  }
+  // Keep only the two visible columns and any rows currently crossing the edges.
+  function orbitRows(d){
+    d.first=Math.max(0,Math.floor(d.pos))*2;
+    d.end=Math.min(d.list.length,(Math.ceil(d.pos)+d.rows)*2);
+    nodes.length=1;pathItems.length=0;
+    for(let i=d.first;i<d.end;i++){
+      const item=d.describe(d.list[i]),t=item.w;
+      node(i%2?.17:.83,.5,d.theme,item.label||t.text,item.sub,item.action,item.title,
+        {w:t,parent:center,bend:.115,selected:item.selected,group:item.group,peer:item.peer,index:i});
+    }
+  }
+  function paintOrbit(d){
+    const layer=d.layer;
+    if(d.first!==Math.max(0,Math.floor(d.pos))*2||d.end!==Math.min(d.list.length,(Math.ceil(d.pos)+d.rows)*2)){
+      orbitRows(d);
+      layer.querySelectorAll("button.point:not(.main)").forEach(el=>el.remove());
+      layer.insertAdjacentHTML("beforeend",nodes.slice(1).map(nodeHTML).join(""));
+      layer.querySelector(".strands").innerHTML=pathItems.map(pair=>linkSVG(...pair)).join("");
+      fitLabels(layer,layer.querySelectorAll("button.point:not(.main)"));
+    }
+    for(const n of nodes.slice(1)){
+      const row=Math.floor(n.index/2)-d.pos;
+      const fade=clamp(1+Math.min(row,d.rows-1-row,0),0,1);
+      n.y=cy+(row-(d.rows-1)/2)*d.gap;
+      n.tucked=fade<.5;
+      const el=layer.querySelector('button[data-node="'+n.id+'"]'),edge=layer.querySelector('[data-edge="'+n.id+'"]');
+      el.style.top=pretty(n.y)+"px";
+      el.style.opacity=edge.style.opacity=pretty(fade);
+      el.style.transform="translate(-50%,-50%) scale("+pretty(.76+.24*fade)+")";
+      el.inert=n.tucked;
+      const vx=n.x-cx,vy=n.y-cy,qx=-vy*n.bend,qy=vx*n.bend;
+      const path="M"+xy(cx,cy)+"Q"+xy(cx+vx/2+qx,cy+vy/2+qy)+" "+xy(n.x,n.y);
+      for(const part of edge.querySelectorAll("path"))part.setAttribute("d",path);
+      edge.querySelectorAll("circle").forEach((dot,i)=>{
+        const t=.49+i*.17;
+        dot.setAttribute("cx",pretty(cx+vx*t+2*(1-t)*t*qx));
+        dot.setAttribute("cy",pretty(cy+vy*t+2*(1-t)*t*qy));
+      });
+    }
+    const first=2*clamp(Math.round(d.pos),0,d.max);
+    const range=legend.querySelector(".fan-nav>span");
+    if(range)range.textContent=(first+1)+"–"+Math.min(d.list.length,first+d.rows*2)+" / "+K.number(d.list.length);
+    for(const b of legend.querySelectorAll('[data-act="ring-page"]'))b.disabled=+b.dataset.n<0?d.goal<=0:d.goal>=d.max;
   }
   function drawSyntax(){
     const w=data.w,r=K.irab(w),count=r.peers.length;
@@ -45598,6 +45650,7 @@ function makeAtlasMap(stage, options) {
     return K.number(first+1)+"–"+K.number(first+strip.size);
   }
   function paintDeck(){
+    if(strip.orbit)return paintOrbit(strip);
     const d=strip,first=deckStart(d),count=d.first===first?0:d.slots;
     d.first=first;
     for(let i=first;i<first+count;i++)recycle(i);
@@ -45641,7 +45694,7 @@ function makeAtlasMap(stage, options) {
       d.pos=done?goal:goal-left;
       d.frame=done?0:requestAnimationFrame(step);
       paintDeck();
-      if(done&&snap&&report)act({type:"fan-cursor",index:goal});
+      if(done&&snap&&report)act(d.orbit?{type:"ring-cursor",index:goal*2}:{type:"fan-cursor",index:goal});
     };
     step(start);
   }
@@ -45930,6 +45983,15 @@ function makeAtlasMap(stage, options) {
     }else{
       const r=data.w.lex.family;
       legend.textContent=r?K.number(r.members.length)+" kelime grubu · "+countWords(r.words.length):"Kök etiketi yok · Aynı kelimenin kullanımları";
+    }
+    if(strip?.orbit){
+      strip.layer=layer;
+      legend.querySelectorAll('[data-act="ring-page"]').forEach((b,i)=>{
+        b.dataset.n=i?1:-1;
+        b.innerHTML=icon("chevron-down",15);
+        if(!i)b.querySelector("svg").style.transform="rotate(180deg)";
+      });
+      paintOrbit(strip);
     }
     return layer;
   }
@@ -46401,6 +46463,7 @@ function makeAtlasMap(stage, options) {
   function dropDeck(speed=0){
     const drag=deckDrag;deckDrag=null;
     if(!drag||drag.strip!==strip)return;
+    if(strip.orbit&&Math.abs(strip.pos-drag.origin)>.25&&Math.abs(strip.pos-drag.origin)<.5&&Math.abs(speed)*strip.gap<.28)return slide(drag.origin+Math.sign(strip.pos-drag.origin));
     if(!speed)return slide(strip.pos);
     const tau=clamp(Math.abs(speed)*strip.gap*190,95,280);
     let goal=Math.round(strip.pos+speed*tau);
@@ -46437,7 +46500,7 @@ function makeAtlasMap(stage, options) {
     const m=fingers(),g=gesture;
     if(!dragged&&Math.hypot(m.x-g.x,m.y-g.y)<5)return;
     if(!dragged&&strip&&!panStart?.pin&&!frame&&!paused&&points.size===1&&zoom<=1.15&&Math.abs(m.y-g.y)>Math.abs(m.x-g.x)*1.5){
-      deckDrag={strip,pos:strip.pos,origin:Math.round(strip.pos),y:m.y,trail:[]};
+      deckDrag={strip,pos:strip.pos,origin:Math.round(strip.pos),y:strip.orbit?g.y:m.y,trail:[]};
     }
     dragged=true;stage.classList.add("grabbing");
     if(!stage.hasPointerCapture(e.pointerId))stage.setPointerCapture(e.pointerId);
@@ -46472,7 +46535,7 @@ function makeAtlasMap(stage, options) {
       dropDeck(e.type==="pointerup"&&span>8?(b[1]-a[1])/span:0);
       return;
     }
-    if(strip&&!strip.frame&&strip.pos!==strip.goal)slide(strip.pos);
+    if(strip&&!strip.frame&&(strip.pos!==strip.goal||strip.orbit&&!Number.isInteger(strip.pos)))slide(strip.pos);
     const start=panStart;
     let intent=null;
     if(dragged&&e.type==="pointerup"&&points.size===1&&start?.plane===plane){
@@ -46518,7 +46581,7 @@ function makeAtlasMap(stage, options) {
     const rect=stage.getBoundingClientRect();
     // The wheel moves the deck above its cards and zooms elsewhere.
     if(strip&&!e.ctrlKey&&!frame&&!paused&&!points.size&&zoom<=1.15&&
-       (strip.stack?e.clientY-rect.top-dy>center.y+strip.header/2:(e.clientX-rect.left-cx-dx)*(state.fanReverse?-1:1)>-sw*.08)){
+       (strip.orbit||(strip.stack?e.clientY-rect.top-dy>center.y+strip.header/2:(e.clientX-rect.left-cx-dx)*(state.fanReverse?-1:1)>-sw*.08))){
       const deck=strip;
       slide(strip.goal+e.deltaY*(e.deltaMode?28:1)/strip.gap,{tau:45,snap:false});
       deck.timer=setTimeout(()=>{if(strip===deck)slide(deck.goal);},130);
@@ -46540,7 +46603,7 @@ function makeAtlasMap(stage, options) {
     const n=forEvent(e);
     if(!n||e.detail>0&&(now()<blockClick||now()-lastTap<155))return;
     lastTap=now();hideTip();
-    if(n.tucked)return reveal(n.index);
+    if(n.tucked){if(!strip?.orbit)reveal(n.index);return;}
     act(n.parent&&e.target.closest(".hit-area")?{type:"evidence",item:n}:n.action,e.detail===0&&!tapCheck?.retried?{...n,keyboard:true}:n);
   });
   function fit(){
@@ -46569,6 +46632,11 @@ function makeAtlasMap(stage, options) {
     if(e.key==="Enter"&&e.shiftKey){
       const item=forEvent(e);if(!item?.parent)return;
       e.preventDefault();hideTip();act({type:"evidence",item},item);return;
+    }
+    if(strip?.orbit&&["ArrowUp","ArrowDown","Home","End"].includes(e.key)){
+      e.preventDefault();
+      slide(e.key==="Home"?0:e.key==="End"?strip.max:strip.goal+(e.key==="ArrowDown"?1:-1));
+      return;
     }
     if(state.fan&&["ArrowUp","ArrowDown","Home","End"].includes(e.key)&&(spoke?.endpoint||strip)){
       e.preventDefault();
@@ -48261,6 +48329,7 @@ function createPairExplorer(actionsForApp){
     if(a.type==="fan")return openFan(a.group,from);
     if(a.type==="fan-close")return closeFan();
     if(a.type==="fan-pick")return pickFan(a.index,false,from);
+    if(a.type==="ring-cursor")return turnRing(a.index);
     if(a.type==="fan-cursor")return followCards(a.index);
     if(a.type==="go")return go(a.w,{view:a.view,secondary:from?.link?state.w.i:undefined},from);
     if(a.type==="family"||a.type==="pattern"){
@@ -48987,8 +49056,8 @@ function createPairExplorer(actionsForApp){
     const page=linked?dest.page:state.page;
     const update=page!==state.page;
     const forward=n>state.ring;
-    state={...state,ring:n,page};
-    graph.set(state);historyUpdate();
+    Object.assign(state,{ring:n,page});
+    historyUpdate();
     if(linked){
       if(update)$("#content").innerHTML=R.body(state);
       $("#content .anchor-row")?.classList.remove("anchor-row");
@@ -49039,7 +49108,7 @@ function createPairExplorer(actionsForApp){
     "fan-pick":(b,n)=>pickFan(n),"fan-list":()=>pickFan(-1),"fan-close":closeFan,
     "fan-scroll":(b,n)=>graph.scrollCards(n),
     "fan-index":(b,n)=>pickFan(n*B.listSize,true),
-    "ring-page":(b,n)=>turnRing(n),
+    "ring-page":(b,n)=>graph.scrollCards(n),
     "all-links":()=>chooseMode("links"),
     "more-views":()=>track.scrollTo({left:moreViews.classList.contains("rewind")?0:track.scrollWidth,
       behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}),
