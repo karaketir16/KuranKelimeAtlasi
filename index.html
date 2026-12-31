@@ -811,7 +811,11 @@ select[data-filter=form]{font-family:var(--body),var(--ar)}
 .return-verse{width:100%;min-height:42px;flex-shrink:0;background:#e7ede6;padding:4px var(--gutter);gap:10px;justify-content:flex-start;color:#265d4d;font-size:13px;font-weight:700;border-bottom:1px solid #24503919}
 .return-verse .ar{font-size:21px;line-height:1.6}
 .return-verse small{margin-left:auto;font-size:11.5px}
-.grip{touch-action:none}
+.grip{touch-action:none;cursor:ns-resize}
+@media(max-width:800px) and (orientation:portrait){
+  .return-verse{touch-action:none;user-select:none}
+  .grip:active:after{background:var(--green);width:52px}
+}
 .ayah{font-size:calc(clamp(27px,2.07vw,34px)*var(--arabic-scale,1))}
 .ayah.short{font-size:calc(clamp(31px,2.47vw,41px)*var(--arabic-scale,1))}
 .ayah.long{font-size:calc(26px*var(--arabic-scale,1))}
@@ -48079,27 +48083,72 @@ function createPairExplorer(actionsForApp){
     pane.scrollTop=y<sb.height*.68?0:Math.max(0,y-sb.height*.32);
     t.focus({preventScroll:true});syncReturn();
   }
-  function toggleReader(expand){
+  const grip=$("#grip");
+  let dragPane=null,settling=null;
+  function toggleReader(expand,height=null){
+    settling?.cancel();settling=null;
+    reader.style.removeProperty("margin-top");
+    reader.style.height=height==null?"":height+"px";
     document.body.classList.toggle("reading-only",expand);
-    const grip=$("#grip");
     grip.setAttribute("aria-expanded",String(expand));
     grip.setAttribute("aria-label",expand?"Haritaya dön":"Ayet panelini genişlet");
     syncReturn();
   }
-  let grabY=null,swipedAt=-Infinity;
-  $("#grip").addEventListener("pointerdown",e=>{
-    grabY=e.clientY;
-    e.currentTarget.setPointerCapture(e.pointerId);
-  });
-  $("#grip").addEventListener("pointercancel",()=>{grabY=null;});
-  $("#grip").addEventListener("pointerup",e=>{
-    if(grabY==null)return;
-    const movement=e.clientY-grabY;
-    grabY=null;
-    if(Math.abs(movement)<18)return;
-    swipedAt=performance.now();
-    toggleReader(movement<0);
-  });
+  function movePane(e){
+    const d=dragPane;
+    if(!d||e.pointerId!==d.id)return;
+    const delta=d.y-e.clientY;
+    if(!d.moved&&Math.abs(delta)<5)return;
+    d.moved=true;
+    const h=Math.max(d.min,Math.min(d.max,d.height+delta));
+    // Cover the map as the reader opens instead of squeezing it down to a strip.
+    reader.style.height=h+"px";
+    reader.style.marginTop=Math.min(0,d.split-h)+"px";
+    document.body.classList.remove("reading-only");
+    if(d.bottom)pane.scrollTop=pane.scrollHeight;
+  }
+  function finishPane(e){
+    const d=dragPane;
+    if(!d||e.pointerId!==d.id)return;
+    dragPane=null;
+    if(!d.moved)return;
+    const h=reader.offsetHeight;
+    const cancel=e.type!=="pointerup";
+    const full=cancel?d.full:h>(d.split+d.max)/2;
+    const target=cancel?d.custom:full?null:Math.min(h,d.split);
+    toggleReader(full,target);
+    if(!cancel&&Math.abs(reader.offsetHeight-h)>1&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+      settling=reader.animate([{height:h+"px",marginTop:Math.min(0,d.split-h)+"px"},
+        {height:reader.offsetHeight+"px",marginTop:"0px"}],{duration:180,easing:"ease-out"});
+    }
+    if(d.bottom)pane.scrollTop=pane.scrollHeight;
+    else if(cancel)pane.scrollTop=d.scroll;
+  }
+  for(const handle of [grip,returnKey]){
+    let suppress=false;
+    handle.addEventListener("pointerdown",e=>{
+      suppress=false;
+      if(!grip.offsetHeight||!e.isPrimary||e.button!==0||dragPane)return;
+      const room=reader.parentElement.clientHeight;
+      const height=reader.offsetHeight;
+      settling?.cancel();settling=null;
+      dragPane={id:e.pointerId,y:e.clientY,height,custom:parseFloat(reader.style.height)||null,
+        full:document.body.classList.contains("reading-only"),scroll:pane.scrollTop,
+        bottom:pane.scrollTop>0&&pane.scrollHeight-pane.clientHeight-pane.scrollTop<2,
+        min:Math.min(158,room*.36),max:room-6,split:room-Math.min(236,room*.49)};
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener("pointermove",movePane);
+    for(const type of ["pointerup","pointercancel","lostpointercapture"])handle.addEventListener(type,e=>{
+      if(dragPane?.id!==e.pointerId)return;
+      suppress=dragPane.moved;
+      finishPane(e);
+    });
+    handle.addEventListener("click",e=>{
+      if(suppress&&e.detail){e.preventDefault();e.stopPropagation();}
+      suppress=false;
+    });
+  }
   function dispatch(a,from){
     if(a.type==="map-back"){
       if(state.fan)return closeFan();
@@ -48979,7 +49028,7 @@ function createPairExplorer(actionsForApp){
     "route-next":()=>startRoute(state.route,state.step+1),
     "route-prev":()=>startRoute(state.route,state.step-1),
     "stop-route":()=>go(state.w,{detach:true}),
-    "toggle-reader":()=>{if(performance.now()-swipedAt>350)toggleReader(!document.body.classList.contains("reading-only"));}
+    "toggle-reader":()=>toggleReader(!document.body.classList.contains("reading-only"))
   };
   function compareStep(amount){
     const {a,b,p,prospects:v}=compareState;
@@ -49035,7 +49084,8 @@ function createPairExplorer(actionsForApp){
   addEventListener("popstate",restore);
   addEventListener("hashchange",()=>{if(state&&location.hash!==path(state))restore();});
   matchMedia("(max-width: 800px) and (orientation:portrait)").addEventListener("change",()=>{
-    if(document.body.classList.contains("reading-only"))toggleReader(false);
+    dragPane=null;
+    toggleReader(false);
   });
   if(!memoryOnly&&"scrollRestoration" in history)history.scrollRestoration="manual";
   const start=parse(location.hash||document.documentElement.dataset.start||"");go(start.w,start,null,true);
